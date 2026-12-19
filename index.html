@@ -143,14 +143,30 @@ var obserwatoria = L.geoJson(null, {
   onEachFeature: oEF
 }).addTo(mymap);
 
+// kategoria obiektu: jeśli pliku brakuje pola "kategoria" (np. surowy eksport z QGIS),
+// wyliczamy ją z nazwy i operatora
+function przygotuj(dane) {
+  dane.features.forEach(function (f) {
+    var p = f.properties;
+    if (!p.kategoria) {
+      var t = (p.nazwa || p.name || '') + ' ' + (p.operator || '');
+      if (/Astrobaza/.test(t)) p.kategoria = 'Astrobaza';
+      else if (/Planetarium/.test(t)) p.kategoria = 'Planetarium';
+      else if (/Uniwersytet|Instytut|Wydział|AGH|UMK|Astrogeodyn/.test(t)) p.kategoria = 'Akademickie';
+      else p.kategoria = 'Inne';
+    }
+  });
+  return dane;
+}
+
 // dane: plik data/gwiazdy.geojson (przygotowany w QGIS z danych OpenStreetMap)
 fetch('data/gwiazdy.geojson')
   .then(function (r) { return r.json(); })
-  .then(function (dane) { obserwatoria.addData(dane); })
+  .then(function (dane) { obserwatoria.addData(przygotuj(dane)); })
   .catch(function () {
     // przy otwarciu index.html bezpośrednio z dysku (file://) przeglądarka blokuje fetch,
     // wtedy używamy tej samej zawartości ze zmiennej z pliku data/gwiazdy.js
-    obserwatoria.addData(geojson_gwiazdy);
+    obserwatoria.addData(przygotuj(geojson_gwiazdy));
   });
 
 // --- panel warstw ---
