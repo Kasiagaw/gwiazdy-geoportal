@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Gdzie zobaczyć gwiazdy w Polsce - geoportal</title>
+<title>Atlas miejsc do obserwacji nieba - geoportal</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 html, body, #map {
@@ -19,16 +19,36 @@ html, body, #map {
   box-shadow: 0 1px 5px rgba(0,0,0,0.4);
   font: 13px/1.5 Arial, sans-serif;
 }
-/* świecące punkty: poświata (drop-shadow) w kolorze kategorii + delikatne pulsowanie */
-.swiatlo { animation: pulsuj 2.8s ease-in-out infinite; }
+/* świecące punkty (ikony): kolor kategorii + miękka, pulsująca poświata */
+.swiatlo {
+  border-radius: 50%;
+  background: var(--glow);
+  border: 1.5px solid #ffffff;
+  box-sizing: border-box;
+  animation: pulsuj 2.8s ease-in-out infinite;
+  cursor: pointer;
+}
 .kat-Akademickie { --glow: #ff5a4d; }
 .kat-Planetarium { --glow: #c77dff; }
 .kat-Astrobaza   { --glow: #3fa9ff; }
 .kat-Inne        { --glow: #ffc233; }
 @keyframes pulsuj {
-  0%, 100% { filter: drop-shadow(0 0 2px var(--glow)) drop-shadow(0 0 5px var(--glow)); }
-  50%      { filter: drop-shadow(0 0 5px var(--glow)) drop-shadow(0 0 14px var(--glow)); }
+  0%, 100% { box-shadow: 0 0 3px 1px var(--glow), 0 0 7px 2px var(--glow); }
+  50%      { box-shadow: 0 0 6px 2px var(--glow), 0 0 16px 6px var(--glow); }
 }
+/* tytuł mapy: lewy górny róg, obok przycisków zoom (nie zasłania panelu warstw po prawej) */
+#tytul {
+  position: absolute; top: 10px; left: 60px;
+  z-index: 1000; pointer-events: none;
+  max-width: calc(100% - 460px);
+  background: rgba(8, 10, 30, 0.78); color: #fff;
+  padding: 6px 14px; border-radius: 8px;
+  border-left: 4px solid #ffc233;
+  box-shadow: 0 0 12px rgba(120,160,255,0.35);
+  font-family: Arial, sans-serif;
+}
+#tytul h1 { margin: 0; font-size: 18px; letter-spacing: 0.3px; }
+#tytul p  { margin: 2px 0 0 0; font-size: 12px; color: #c9d4ff; }
 .legenda h4 { margin: 0 0 4px 0; font-size: 14px; }
 .legenda i {
   display: inline-block;
@@ -40,19 +60,38 @@ html, body, #map {
   box-shadow: 0 0 6px 1px currentColor;
 }
 </style>
+<style>
+/* skupisko punktów: kółko z liczbą obiektów i poświatą */
+.skupisko {
+  border-radius: 50%;
+  background: rgba(20, 24, 50, 0.85);
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font: bold 14px Arial, sans-serif;
+  text-align: center;
+  box-shadow: 0 0 8px 2px #8fb8ff, 0 0 18px 6px rgba(143, 184, 255, 0.6);
+}
+.skupisko span { display: block; }
+</style>
 </head>
 <body>
 <div id="map"></div>
+<div id="tytul">
+  <h1>Atlas miejsc do obserwacji nieba</h1>
+  <p>Obserwatoria, planetaria i Astrobazy w Polsce &middot; dane: OpenStreetMap</p>
+</div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <!-- wtyczka Leaflet.TileLayer.ColorFilter (filtry kolorów na kafelkach -> mapa nocna) - po leaflet.js -->
 <script src="https://unpkg.com/leaflet.tilelayer.colorfilter@1.2.5/src/leaflet-tilelayer-colorfilter.min.js"></script>
+<!-- wtyczka PruneCluster (grupuje bliskie punkty w skupiska z liczbą obiektów) -->
+<script src="https://unpkg.com/prunecluster@2.1.0/dist/PruneCluster.js"></script>
 <!-- wtyczka Leaflet.Terminator (strefa dnia i nocy) - musi być po leaflet.js -->
 <script src="https://unpkg.com/@joergdietrich/leaflet.terminator"></script>
 <!-- kopia zapasowa danych (używana tylko, gdy strona jest otwarta lokalnie z dysku, a nie z serwera) -->
 <script src="data/gwiazdy.js"></script>
 <script>
-// KROK 4: podkłady + punkty z GeoJSON + wtyczka Terminator (dzień i noc) + legenda
+// KROK 5: podkłady + punkty z GeoJSON + wtyczki Terminator, ColorFilter, PruneCluster
 var mymap = L.map('map', { maxZoom: 18 }).setView([52.0, 19.4], 6);
 
 // --- podkłady rastrowe ---
@@ -82,13 +121,6 @@ var MapaNocna = L.tileLayer.colorFilter('https://server.arcgisonline.com/ArcGIS/
   attribution: 'Tiles &copy; Esri'
 });
 
-// podkład 4: Ziemia nocą - NASA GIBS (usługa WMTS, VIIRS Black Marble), do oglądania całego świata
-var ZiemiaNoca = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', {
-  maxNativeZoom: 8,
-  maxZoom: 18,
-  attribution: 'Imagery &copy; NASA GIBS / VIIRS Black Marble'
-});
-
 MapaNocna.addTo(mymap);   // na start widoczna mapa nocna - na niej punkty świecą najlepiej
 
 // --- styl punktów: kolor zależy od kategorii ---
@@ -99,31 +131,28 @@ var kolory = {
   'Inne':        '#ffc233'    // pozostałe: szkolne, amatorskie, muzealne
 };
 
-function PToL(feature, latlng) {
-  return L.circleMarker(latlng, {
-    radius: 7,
-    fillColor: kolory[feature.properties.kategoria] || '#ffc233',
-    className: 'swiatlo kat-' + (feature.properties.kategoria || 'Inne'),
-    color: '#ffffff',
-    weight: 1,
-    opacity: 1,
-    fillOpacity: 0.9
-  });
-}
+// wtyczka PruneCluster: bliskie punkty łączą się w skupisko z liczbą obiektów
+var obserwatoria = new PruneClusterForLeaflet(50);   // 60 = promień skupiska w pikselach
 
-// tooltip (nazwa po najechaniu) i popup (szczegóły po kliknięciu)
-function oEF(feature, layer) {
-  var p = feature.properties;
-  var nazwa = p.nazwa || p.name || 'Bez nazwy';
-  layer.bindTooltip(nazwa);
-  var html = '<b>' + nazwa + '</b>';
-  if (p.kategoria)                html += '<br>Kategoria: ' + p.kategoria;
-  if (p.operator)                 html += '<br>Operator: ' + p.operator;
-  if (p.opis || p.description)    html += '<br>' + (p.opis || p.description);
-  var www = p.www || p.website;
-  if (www)                        html += '<br><a href="' + www + '" target="_blank">strona internetowa</a>';
-  layer.bindPopup(html);
-}
+// wygląd skupiska: kółko z liczbą obiektów
+obserwatoria.BuildLeafletClusterIcon = function (cluster) {
+  var n = cluster.population;
+  var r = n < 5 ? 30 : 38;
+  return L.divIcon({
+    html: '<span style="line-height:' + (r - 4) + 'px">' + n + '</span>',
+    className: 'skupisko',
+    iconSize: [r, r]
+  });
+};
+
+// wygląd pojedynczego punktu + tooltip (nazwa) i popup (szczegóły)
+obserwatoria.PrepareLeafletMarker = function (marker, dane) {
+  marker.setIcon(dane.icon);
+  marker.unbindTooltip().bindTooltip(dane.nazwa, { direction: 'top', offset: [0, -8] });
+  marker.unbindPopup().bindPopup(dane.popup);
+};
+
+mymap.addLayer(obserwatoria);
 
 // --- wtyczka Leaflet.Terminator: strefa nocy na mapie (aktualny czas), dodana PRZED punktami,
 //     żeby punkty były narysowane na wierzchu i dało się je klikać ---
@@ -136,12 +165,6 @@ var noc = L.terminator({
 }).addTo(mymap);
 // odświeżanie granicy dnia i nocy co minutę
 setInterval(function () { noc.setTime(); }, 60000);
-
-// warstwa punktów (na start pusta, dane dodajemy po wczytaniu pliku GeoJSON)
-var obserwatoria = L.geoJson(null, {
-  pointToLayer: PToL,
-  onEachFeature: oEF
-}).addTo(mymap);
 
 // kategoria obiektu: jeśli pliku brakuje pola "kategoria" (np. surowy eksport z QGIS),
 // wyliczamy ją z nazwy i operatora
@@ -159,22 +182,42 @@ function przygotuj(dane) {
   return dane;
 }
 
+// dodanie punktów z GeoJSON do skupisk
+function wczytaj(dane) {
+  przygotuj(dane).features.forEach(function (f) {
+    var p = f.properties;
+    var kat = p.kategoria;
+    var nazwa = p.nazwa || p.name || 'Bez nazwy';
+    var html = '<b>' + nazwa + '</b>';
+    if (kat)                        html += '<br>Kategoria: ' + kat;
+    if (p.operator)                 html += '<br>Operator: ' + p.operator;
+    if (p.opis || p.description)    html += '<br>' + (p.opis || p.description);
+    var www = p.www || p.website;
+    if (www)                        html += '<br><a href="' + www + '" target="_blank">strona internetowa</a>';
+    var m = new PruneCluster.Marker(f.geometry.coordinates[1], f.geometry.coordinates[0]);
+    m.data.nazwa = nazwa;
+    m.data.popup = html;
+    m.data.icon = L.divIcon({ className: 'swiatlo kat-' + kat, iconSize: [16, 16], iconAnchor: [8, 8] });
+    obserwatoria.RegisterMarker(m);
+  });
+  obserwatoria.ProcessView();
+}
+
 // dane: plik data/gwiazdy.geojson (przygotowany w QGIS z danych OpenStreetMap)
 fetch('data/gwiazdy.geojson')
   .then(function (r) { return r.json(); })
-  .then(function (dane) { obserwatoria.addData(przygotuj(dane)); })
+  .then(function (dane) { wczytaj(dane); })
   .catch(function () {
     // przy otwarciu index.html bezpośrednio z dysku (file://) przeglądarka blokuje fetch,
     // wtedy używamy tej samej zawartości ze zmiennej z pliku data/gwiazdy.js
-    obserwatoria.addData(przygotuj(geojson_gwiazdy));
+    wczytaj(geojson_gwiazdy);
   });
 
 // --- panel warstw ---
 var baseLayers = {
   "Mapa nocna (Esri + wtyczka ColorFilter)": MapaNocna,
   "Mapa topograficzna (Esri)": MapaTopo,
-  "Ortofotomapa (GUGiK, WMS)": Ortofotomapa,
-  "Ziemia nocą (NASA GIBS, WMTS)": ZiemiaNoca
+  "Ortofotomapa (GUGiK, WMS)": Ortofotomapa
 };
 var overlays = {
   "Obserwatoria i planetaria (OSM)": obserwatoria,
